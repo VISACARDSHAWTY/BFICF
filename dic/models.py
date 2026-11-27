@@ -83,3 +83,23 @@ class DeviceQuarantineRequest(BaseModel):
     reason: Any = "manual quarantine"
 
 
+class RecoveryRequest(BaseModel):
+    device_id: str
+    remediation_hash: str
+    ai_evaluation_hash: str
+    attestation_hash: str
+    recovery_evidence_hash: str
+
+
+class RecoveryStartRequest(BaseModel):
+    device: str
+
+
+class RecoveryValidationRequest(BaseModel):
+    approved: bool
+
+
+class RecoveryFinalizationRequest(BaseModel):
+    successful: bool
+    final_assessment_hash: str
+
