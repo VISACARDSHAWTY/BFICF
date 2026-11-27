@@ -22,10 +22,21 @@ def to_bytes32(value, field="value", allow_zero=False):
     return value
 
 
+def is_hash_ref(value):
+    """True for a '0x' + 64 hex characters string (a bytes32 reference)."""
+    return (isinstance(value, str) and len(value) == 66 and value.startswith("0x")
+            and all(c in "0123456789abcdefABCDEF" for c in value[2:]))
+
+
 def incident_id_hash(incident_id):
-    """On-chain incident key = keccak256(utf8(incident_id))."""
+    """On-chain incident key = keccak256(utf8(incident_id)).
+    A '0x'+64-hex string is taken as an ALREADY HASHED reference (events only carry hashes, so a domain
+    that did not register the incident can still call the gateway with the hash). Such strings are
+    therefore not valid human incident ids."""
     if not incident_id or not isinstance(incident_id, str):
         raise ValueError("Incident ID cannot be empty")
+    if is_hash_ref(incident_id):
+        return bytes.fromhex(incident_id[2:])
     return Web3.keccak(text=incident_id)
 
 
