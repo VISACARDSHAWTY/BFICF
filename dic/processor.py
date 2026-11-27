@@ -1,41 +1,15 @@
+from dic.controller import DomainController
+from dic.transport import HttpTransport
 
-from dic.validator import validate_incident
-from dic.classifier import classify_incident
-from dic.store import save_incident
-from gateway.incidents import register_incident
-from gateway.client import BlockchainClient
+_controllers = {}
 
 
-def process_incident(incident, domain: str) -> dict:
-    data = validate_incident(incident)
+def get_controller(domain: str) -> DomainController:
+    domain = domain.upper()
+    if domain not in _controllers:
+        _controllers[domain] = DomainController(domain, transport=HttpTransport())
+    return _controllers[domain]
 
-    classification = classify_incident(data)
 
-    client = BlockchainClient(domain)
-
-    result = register_incident(
-        client=client,
-        incident_id=data["incident_id"],
-        incident_vector=data["incident_vector"],
-        incident_type=data["incident_type"],
-        severity=data["severity"],
-        detected_at=data["detected_at"]
-    )
-
-    response = {
-        "incident_id": data["incident_id"],
-        "domain": domain,
-        "incident_type": data["incident_type"],
-        "classification": classification,
-        "severity": data["severity"],
-        "detected_at": data["detected_at"],
-        "incident_vector": data["incident_vector"],
-        "vector_commitment": result["vector_commitment"],
-        "transaction_hash": result["transaction_hash"],
-        "block_number": result["block_number"],
-        "status": "REGISTERED"
-    }
-
-    save_incident(response)
-
-    return response
+def process_incident(incident, domain: str, controller: DomainController | None = None) -> dict:
+    return (controller or get_controller(domain)).register_incident(incident)
