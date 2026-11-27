@@ -1,20 +1,18 @@
-"""Core incident and correlation controller (commit 1).
-
-Voting, execution, scheduling, and device recovery are introduced in later commits.
-"""
-
 from web3 import Web3
 
-from gateway import incidents, evidence as gw_evidence, correlations, response_proposals as rp
+from gateway import (incidents, evidence as gw_evidence, correlations, response_proposals as rp,
+                     voting, execution, decisions)
 from gateway.client import BlockchainClient
 from gateway.dic_bridge import DICEventBridge
+from gateway.errors import GatewayRevert
 from gateway.event_listener import BlockchainEventListener
 from gateway.hashing import commitment_bytes
 from gateway.utils import incident_id_hash
 
 from dic import config
-from dic.classifier import classify_incident
+from dic.classifier import classify_incident, classify_values
 from dic.policies import RuleBasedPlanner, RuleBasedVotePolicy
+from dic.executor import execute_action, receipt_commitment
 from dic.ports import NullCorrelationEngine, PlanContext, VoteContext
 from dic.recovery_agent import SimulatedRecoveryEvaluator
 from dic.store import default_store
@@ -23,11 +21,11 @@ from dic.util import h, norm
 from dic.validator import validate_incident
 
 INCIDENT_TYPES = ["SOFTWARE", "HARDWARE", "CYBER"]
+DECISION_ACTIONS = {0: "QUARANTINE", 1: "PATCH", 2: "REVOKE", 3: "MONITOR"}
 SHAREABLE = {"CORRELATION", "PROPOSAL_DETAILS"}
 
 
 class DomainController:
-    """Per-domain controller for incident registration and correlation."""
 
     def __init__(self, domain, *, store=None, client=None, transport=None, vote_policy=None, planner=None,
                  recovery_evaluator=None, correlation_engine=None, signal_provider=None, executor=None,
@@ -114,6 +112,13 @@ class DomainController:
             ("IncidentRegistry", "IncidentRegistered", self._h_incident_registered),
             ("IncidentRegistry", "IncidentStateUpdated", self._h_state_updated),
             ("CorrelationDecision", "CorrelationSubmitted", self._h_correlation_submitted),
+            ("ResponseProposal", "ProposalCreated", self._h_proposal_created),
+            ("FederatedVoting", "VotingStarted", self._h_voting_started),
+            ("ResponseDecision", "DecisionFinalized", self._h_decision),
+            ("ResponseExecution", "ExecutionPlanCreated", self._h_plan_created),
+            ("ResponseExecution", "ActionAssigned", self._h_action_assigned),
+            ("ResponseExecution", "ExecutionReported", self._h_execution_reported),
+            ("ResponseExecution", "ActionVerificationUpdated", self._h_verification_updated),
         ]
         for contract, event, handler in handlers:
             self.bridge.register_handler(
@@ -149,7 +154,6 @@ class DomainController:
         )
 
     def _h_correlation_submitted(self, event):
-        """Record the event; peer attestation scheduling is added in commit 2."""
         args = event["args"]
         self.store.log(
             "CORRELATION_SUBMITTED",
@@ -176,7 +180,7 @@ class DomainController:
             "classification": classification,
             "incident_vector": data["incident_vector"],
         }
-        # Persist before the chain transaction so a crash can be recovered.
+   
         self.store.save_incident({**base, "status": "PENDING"})
 
         result = incidents.register_incident(
@@ -304,3 +308,110 @@ class DomainController:
             }),
             voting_duration or (plan.voting_duration if plan else config.PROPOSAL_VOTING_SECONDS),
         )
+
+
+    def _eligible(self, proposal_id):
+        return self._c("ResponseProposal").functions.isEligibleVoter(proposal_id, self.me).call()
+
+    def _h_proposal_created(self, event):
+        args = event["args"]
+        proposal_id = args["proposalId"]
+        self.store.save_proposal(proposal_id, incident_id_hash=h(args["incidentId"]),
+                                 proposer=args["proposer"], target_resource_hash=h(args["targetResourceId"]),
+                                 voting_deadline=args["votingDeadline"], status="PENDING")
+        self.store.log("PROPOSAL_OBSERVED", incident_id_hash_value=args["incidentId"], proposal_id=proposal_id)
+
+    def _h_voting_started(self, event):
+        args = event["args"]
+        self.store.log("VOTING_STARTED", proposal_id=args["proposalId"],
+                       commit_end=args["commitEnd"], reveal_end=args["revealEnd"])
+
+    def _h_decision(self, event):
+        args = event["args"]
+        outcome = decisions.DECISION_OUTCOMES[args["outcome"]]
+        self.store.save_proposal(args["proposalId"], decision=outcome,
+                                 status="APPROVED" if args["outcome"] <= 3 else "REJECTED")
+        self.store.log("DECISION", incident_id_hash_value=args["incidentId"], proposal_id=args["proposalId"],
+                       outcome=outcome, valid_votes=args["validVotes"], eligible=args["eligibleVoters"])
+
+    def _h_plan_created(self, event):
+        args = event["args"]
+        self.store.log("PLAN_CREATED", proposal_id=args["proposalId"], action_ids=args.get("actionIds", []))
+
+    def _h_action_assigned(self, event):
+        args = event["args"]
+        self.store.log("ACTION_ASSIGNED", action_id=args["actionId"],
+                       responsible_domain=args["responsibleDomain"])
+
+    def _h_execution_reported(self, event):
+        args = event["args"]
+        self.store.log("EXECUTION_REPORTED", action_id=args["actionId"], receipt_hash=h(args["receiptHash"]))
+
+    def _h_verification_updated(self, event):
+        args = event["args"]
+        self.store.log("ACTION_VERIFICATION_UPDATED", action_id=args["actionId"], status=args["status"])
+
+    def _decide_vote(self, proposal_id):
+        proposal = rp.get_response_proposal(self.client, proposal_id)
+        incident_type, severity = self._incident_info(proposal["incident_id_hash"])
+        signal = self.signal_provider.signal(proposal["incident_id_hash"]) if self.signal_provider else None
+        context = VoteContext(domain=self.domain, incident_type=incident_type, severity=severity,
+                              classification=classify_values(incident_type, severity),
+                              proposal_actions=proposal["actions"],
+                              has_local_evidence=bool(self.store.list_evidence(proposal["incident_id_hash"])),
+                              signal=signal)
+        return self.vote_policy.decide(context), proposal
+
+    def commit_vote(self, proposal_id, choice=None):
+        reason = "chosen by the caller"
+        if choice is None:
+            (choice, reason), _ = self._decide_vote(proposal_id)
+        try:
+            result = voting.commit_vote(self.client, proposal_id, choice)
+        except ValueError as exc:
+            if "different choice" in str(exc) or "does not match" in str(exc):
+                self.store.log("DOUBLE_COMMIT_REJECTED", "WARN", proposal_id=proposal_id, attempted=choice)
+                raise ValueError("A different vote was already committed; the first vote stands.") from exc
+            raise
+        self.store.save_vote(proposal_id, self.me, choice, reason, "COMMITTED")
+        self.store.log("VOTE_COMMITTED", proposal_id=proposal_id, choice=choice, rationale=reason)
+        return result
+
+    def reveal_vote(self, proposal_id, choice=None):
+        result = voting.reveal_vote(self.client, proposal_id, choice)
+        self.store.save_vote(proposal_id, self.me, result["choice"], "", "REVEALED")
+        self.store.log("VOTE_REVEALED", proposal_id=proposal_id, choice=result["choice"])
+        return result
+
+    def finalize_voting(self, proposal_id):
+        return voting.finalize_voting(self.client, proposal_id)
+
+    def create_execution_plan(self, proposal_id):
+        proposal = rp.get_response_proposal(self.client, proposal_id)
+        if proposal["status"] != "APPROVED":
+            raise ValueError("Only approved proposals can receive an execution plan")
+        if execution.get_execution_progress(self.client, proposal_id)["created"]:
+            raise ValueError("An execution plan already exists")
+        decision = decisions.get_decision(self.client, proposal_id)
+        if decision["outcome_code"] not in DECISION_ACTIONS:
+            raise ValueError("The decision does not authorize an execution plan")
+        incident_type, severity = self._incident_info(proposal["incident_id_hash"])
+        context = PlanContext(domain=self.domain, incident_id_hash=proposal["incident_id_hash"],
+                              classification=classify_values(incident_type, severity), vector=None,
+                              proposal_actions=proposal["actions"],
+                              target_resource_hash=proposal["target_resource_hash"],
+                              decided_action=DECISION_ACTIONS[decision["outcome_code"]])
+        assignments = self.planner.plan_execution(context)
+        result = execution.create_execution_plan(self.client, proposal_id, assignments)
+        self.store.log("PLAN_CREATED", incident_id_hash_value=proposal["incident_id_hash"],
+                       proposal_id=proposal_id, action_ids=result["action_ids"])
+        return result
+
+    def execute_action_now(self, action_id):
+        receipt = execute_action(self.client, self.store, action_id, self.executor)
+        receipt_hash = receipt_commitment(receipt)
+        self.store.put_blob(receipt_hash, "RECEIPT", receipt)
+        report = execution.report_execution(self.client, action_id, receipt)
+        self.store.log("RECEIPT_REPORTED", action_id=action_id, action=receipt["action"],
+                       attempt=receipt.get("attempt"), receipt_hash=receipt_hash)
+        return {"receipt": receipt, **report}
