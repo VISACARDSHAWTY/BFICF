@@ -4,6 +4,7 @@ from web3 import Web3
 
 from gateway.config import DATA_DIR
 from gateway.db import connect
+from gateway.errors import GatewayRevert, TransactionReverted
 from gateway.transactions import TransactionManager
 from gateway.utils import to_hex
 
@@ -58,7 +59,6 @@ def _init_salt_db(db):
 
 
 def _load_or_create_vote_salt(client, proposal_id, choice_value, supplied_salt=None, allow_replace=False):
-
     chain_id = client.w3.eth.chain_id
     voter = client.address.lower()
 
@@ -110,10 +110,16 @@ def start_voting(client, proposal_id):
     if voting.functions.getSession(proposal_id).call()[0]:
         return {"proposal_id": proposal_id, "status": "ALREADY_STARTED"}
 
-    result = TransactionManager(client).send(
-        voting.functions.startVoting(proposal_id),
-        idempotency_key=f"voting-start:{proposal_id}"
-    )
+    try:
+        result = TransactionManager(client).send(
+            voting.functions.startVoting(proposal_id),
+            idempotency_key=f"voting-start:{proposal_id}"
+        )
+    except (GatewayRevert, TransactionReverted):
+
+        if voting.functions.getSession(proposal_id).call()[0]:
+            return {"proposal_id": proposal_id, "status": "ALREADY_STARTED"}
+        raise
     return {"proposal_id": proposal_id, "status": "STARTED", **result}
 
 

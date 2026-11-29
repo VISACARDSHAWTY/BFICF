@@ -322,6 +322,28 @@ class Store:
         return rows
 
 
+TABLE_NAMES = ["incidents", "observed_incidents", "blobs", "evidence", "proposals", "votes", "execution_actions",
+               "resources", "device_keys", "tasks", "audit_log"]
+
+
+def _table_counts(self):
+    return {t: self._one(f"SELECT COUNT(*) AS c FROM {t}")["c"] for t in TABLE_NAMES}
+
+
+def _table_rows(self, table, limit=100):
+    if table not in TABLE_NAMES:
+        raise ValueError(f"Unknown table: {table}")
+    rows = self._all(f"SELECT * FROM {table} ORDER BY rowid DESC LIMIT ?", (limit,))
+    for r in rows:
+        if table == "device_keys":
+            r["private_key"] = "(hidden)"
+    return rows
+
+
+Store.table_counts = _table_counts
+Store.table_rows = _table_rows
+
+
 def default_db_path(domain=None):
     return DIC_DATA_DIR / f"dic_{(domain or ACTIVE_DOMAIN).lower()}.sqlite3"
 

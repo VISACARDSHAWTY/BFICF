@@ -1,4 +1,5 @@
 import json
+import re
 import threading
 import time
 
@@ -18,11 +19,17 @@ _initialized = set()
 
 
 def _revert_reason(exc):
-    text = getattr(exc, "message", None) or str(exc)
-    for prefix in ("execution reverted: ", "execution reverted", "VM Exception while processing transaction: reverted with reason string "):
-        if text.startswith(prefix):
-            text = text[len(prefix):]
-    return text.strip().strip("'\"") or "execution reverted"
+
+    text = (getattr(exc, "message", None) or str(exc)).strip()
+    marker = "reverted with reason string"
+    if marker in text:
+        text = text.split(marker, 1)[1]
+    else:
+        match = re.search(r"execution reverted\W*(.*)$", text, re.I | re.S)
+        if match:
+            text = match.group(1)
+    text = text.strip().strip("()'\"").strip()
+    return text or "execution reverted"
 
 
 def _looks_like_revert(exc):
@@ -53,7 +60,6 @@ class TransactionManager:
             if str(DB_PATH) not in _initialized:
                 self._initialize_database()
                 _initialized.add(str(DB_PATH))
-
 
 
     def _initialize_database(self):
@@ -142,11 +148,10 @@ class TransactionManager:
             estimate = int(contract_function.estimate_gas(sender))
             gas = int(estimate * GAS_MARGIN) + 1000
         except Exception:
-            gas = GAS_FALLBACK   
-
+            gas = GAS_FALLBACK  
         return max(21000, min(gas, GAS_LIMIT_CAP))
 
-    
+
 
     def _fetch(self, db, account, key):
         row = db.execute(
@@ -177,17 +182,17 @@ class TransactionManager:
                 raise ValueError("This idempotency key was already used for a different transaction.")
             if existing["status"] != "REVERTED":
                 return existing
-           
+            
 
         gas = self._simulate(contract_function)          
 
         with connect(DB_PATH) as db:
-            db.execute("BEGIN IMMEDIATE")             
+            db.execute("BEGIN IMMEDIATE")         
 
             existing = self._fetch(db, account, idempotency_key)
             if existing:
                 if existing["status"] != "REVERTED":
-                    return existing                      
+                    return existing     
                 self._archive(db, existing)
 
             pending_nonce = self.w3.eth.get_transaction_count(self.account.address, "pending")
@@ -223,7 +228,6 @@ class TransactionManager:
                 "status": "PREPARED", "nonce": nonce, "chain_id": chain_id,
                 "block_number": None, "gas_used": None
             }
-
 
 
     def _broadcast(self, transaction):
@@ -318,9 +322,7 @@ class TransactionManager:
         }
 
 
-
     def send(self, contract_function, idempotency_key=None):
-        
         if not isinstance(idempotency_key, str) or not idempotency_key.strip():
             raise ValueError("A non-empty idempotency_key is required.")
 
@@ -340,7 +342,6 @@ class TransactionManager:
             return self._finish(transaction)
 
     def resume_pending(self):
-        
         results = []
         with self._nonce_lock:
             with connect(DB_PATH) as db:

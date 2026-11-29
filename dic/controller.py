@@ -31,7 +31,6 @@ SHAREABLE = {"RECEIPT", "CORRELATION", "RECOVERY_REMEDIATION", "RECOVERY_AI", "R
 
 
 class Reschedule(Exception):
-    """-.-"""
 
     def __init__(self, delay, reason="", count=False):
         super().__init__(reason)
@@ -39,7 +38,7 @@ class Reschedule(Exception):
 
 
 class Conflict(Exception):
-    """._."""
+    """-.-"""
 
 
 class DomainController:
@@ -58,7 +57,7 @@ class DomainController:
         self.recovery = recovery_evaluator or SimulatedRecoveryEvaluator(self.store)
         self.correlation_engine = correlation_engine or NullCorrelationEngine()
         self.signal_provider = signal_provider
-        self.executor = executor                      
+        self.executor = executor                     
         self.correlation_verifier = correlation_verifier
         self.auto = config.AUTO if auto is None else auto
         self.tick_interval = tick_interval or config.TICK_INTERVAL
@@ -77,7 +76,9 @@ class DomainController:
         self._thread = None
         self._stop = threading.Event()
         self.last_error = None
+        self.paused_kinds = set()           
 
+   
     def _c(self, name):
         return self.client.get_contract(name)
 
@@ -108,6 +109,7 @@ class DomainController:
             blob = self.transport.fetch(domain, h(hash_hex))
             if blob and h(commitment_bytes(blob["payload"])) == h(hash_hex):
                 self.store.put_blob(hash_hex, blob["kind"], blob["payload"])
+                self.store.log("PEER_FETCH", from_domain=domain, kind=blob["kind"], hash=h(hash_hex))
                 return blob
         return None
 
@@ -264,6 +266,7 @@ class DomainController:
         if self.auto and self._c("DeviceRecovery").functions.verifier().call().lower() == self.me.lower():
             self._enqueue(f"rfinalize:{rid}", "recovery_finalize", request_id=rid)
 
+  
     def tick(self):
         with self._tick_lock:
             events = self.listener.poll_once()
@@ -274,6 +277,8 @@ class DomainController:
         now, ran = self._now(), 0
         for task in self.store.due_tasks(now, limit):
             key = task["task_key"]
+            if task["kind"] in self.paused_kinds:
+                continue                                 
             try:
                 getattr(self, f"_t_{task['kind']}")(task["payload"], now)
                 self.store.finish_task(key, "DONE")
@@ -392,7 +397,7 @@ class DomainController:
         try:
             voting.finalize_voting(self.client, pid)
         except ValueError:
-            return           
+            return                                      
         except GatewayRevert as exc:
             if "finalized" in exc.reason.lower():
                 return
@@ -429,6 +434,8 @@ class DomainController:
                           proposal_actions=prop["actions"], target_resource_hash=prop["target_resource_hash"],
                           decided_action=DECISION_ACTIONS[decision["outcome_code"]])
         assignments = self.planner.plan_execution(ctx)
+        for item in assignments:                            # the off-chain details behind each on-chain detailsHash
+            self.store.put_blob(h(commitment_bytes(item["details"])), "ACTION_DETAILS", item["details"])
         try:
             result = execution.create_execution_plan(self.client, pid, assignments)
         except GatewayRevert as exc:
@@ -463,6 +470,7 @@ class DomainController:
         self.execute_action_now(action_id)
 
     def execute_action_now(self, action_id):
+        """Execute the local action, keep the receipt (served to peers by hash) and report its commitment."""
         receipt = execute_action(self.client, self.store, action_id, self.executor)
         receipt_hash = receipt_commitment(receipt)
         self.store.put_blob(receipt_hash, "RECEIPT", receipt)
@@ -644,6 +652,10 @@ class DomainController:
         self.store.save_evidence(ih, result["evidence_hash"], kind, result["transaction_hash"])
         if isinstance(evidence_item, (dict, list)):
             self.store.put_blob(result["evidence_hash"], "EVIDENCE", evidence_item)
+        elif isinstance(evidence_item, str):                 # hash = keccak(raw text); kept as {"raw_text": ...}
+            self.store.put_blob(result["evidence_hash"], "EVIDENCE", {"raw_text": evidence_item})
+        elif isinstance(evidence_item, (bytes, bytearray)):
+            self.store.put_blob(result["evidence_hash"], "EVIDENCE", {"raw_hex": bytes(evidence_item).hex()})
         return result
 
     def submit_correlation(self, incident_id, result, confidence, affected_domains, algorithm_version="manual-v1"):
@@ -734,8 +746,7 @@ class DomainController:
             hashes["attestation"], hashes["evidence"])
         self.store.log("RECOVERY_STARTED", device=dev["device_id"], request_id=result["request_id"])
         return result
-
-
+ 
     def status(self):
         counts = {}
         for t in self.store.list_tasks(limit=100000):
