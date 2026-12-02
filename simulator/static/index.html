@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BFICF · Besu control room</title>
+<style>
+:root{
+  --bg:#0f1218;--panel:#171c26;--panel2:#1e2532;--line:#2b3446;--text:#e6e9f0;--dim:#8e98ad;--accent:#5b8cff;
+  --ok:#2fbf84;--warn:#f0a030;--bad:#e5534b;
+  --OEM:#8b7cf6;--CLOUD:#3aa0ff;--EDGE:#19b37a;--USER:#f0a030;--SECAUTH:#e5534b;--CORRELATOR:#c070e0;--RECOVERY_VERIFIER:#2bb3b3;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:13px/1.45 system-ui,Segoe UI,Roboto,sans-serif}
+header{display:flex;gap:18px;align-items:center;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5;flex-wrap:wrap}
+header h1{font-size:15px;margin:0;font-weight:650}
+.kv{color:var(--dim)} .kv b{color:var(--text);font-weight:600}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--ok);margin-right:5px}
+.dot.bad{background:var(--bad)}
+main{display:grid;grid-template-columns:330px minmax(520px,1fr) 340px;gap:12px;padding:12px;align-items:start}
+.col{display:flex;flex-direction:column;gap:12px;min-width:0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.card h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);margin:0 0 8px;font-weight:650;display:flex;justify-content:space-between;align-items:center}
+button,select,input,textarea{font:inherit;color:var(--text);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:5px 8px}
+button{cursor:pointer;background:#27314a} button:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+button.small{padding:2px 7px;font-size:11px}
+input[type=checkbox]{width:auto} input[type=range]{padding:0}
+textarea{width:100%;font-family:ui-monospace,Consolas,monospace;font-size:12px;min-height:44px}
+label{display:block;color:var(--dim);font-size:11px;margin:7px 0 2px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.chip{display:inline-block;padding:1px 7px;border-radius:10px;font-size:11px;font-weight:650;color:#0b0e14}
+.tag{display:inline-block;padding:0 6px;border-radius:4px;font-size:10px;background:var(--panel2);border:1px solid var(--line);color:var(--dim);margin:1px 2px 1px 0}
+.mono{font-family:ui-monospace,Consolas,monospace;font-size:11px}
+.dim{color:var(--dim)} .ok{color:var(--ok)} .bad{color:var(--bad)} .warn{color:var(--warn)}
+.node{border:1px solid var(--line);border-left:4px solid var(--c);border-radius:8px;padding:7px 9px;margin-bottom:8px;background:var(--panel2)}
+.node.off{opacity:.55}
+.node h3{margin:0;font-size:13px;display:flex;justify-content:space-between;align-items:center}
+.node .role{color:var(--dim);font-size:11px;margin:2px 0}
+.switch{position:relative;width:34px;height:18px;background:#3a445c;border-radius:9px;cursor:pointer;flex:none}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;background:#fff;border-radius:50%;transition:.15s}
+.switch.on{background:var(--ok)} .switch.on::after{left:18px}
+details summary{cursor:pointer;color:var(--accent);font-size:11px;margin-top:4px}
+.faults label{display:inline-block;margin-right:6px}
+svg text{fill:var(--text);font-size:11px}
+.st rect{fill:var(--panel2);stroke:var(--line);stroke-width:1.5}
+.st.visited rect{stroke:var(--ok)} .st.current rect{fill:var(--accent);stroke:#fff}
+.st.esc.visited rect{stroke:var(--bad)} .st.esc.current rect{fill:var(--bad)}
+.arrow{stroke:var(--dim);stroke-width:1.3;fill:none;marker-end:url(#ah)} .arrow.dash{stroke-dasharray:4 3}
+.lab{fill:var(--dim)!important;font-size:9.5px!important}
+.phases{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:8px}
+.phase{background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+.phase h4{margin:0 0 4px;font-size:12px;display:flex;justify-content:space-between}
+.phase.done{border-color:#245c47} .phase.active{border-color:var(--accent)} .phase.pending{opacity:.65}
+table{border-collapse:collapse;width:100%} th,td{text-align:left;padding:3px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--dim);font-weight:600;font-size:11px}
+.tabs{display:flex;gap:4px;margin-bottom:8px;flex-wrap:wrap}
+.tabs button.active{background:var(--accent);border-color:var(--accent);color:#fff}
+.scroll{max-height:560px;overflow:auto}
+.tl th{position:sticky;top:0;background:var(--panel);z-index:2;text-align:center;font-size:10px}
+.tl td{border-left:1px solid var(--line);padding:2px 4px;min-width:96px;font-size:11px}
+.tl td.t{min-width:70px;color:var(--dim);border-left:0;white-space:nowrap}
+.tl .ev{font-size:9.5px;color:var(--dim)}
+.box{border-radius:5px;padding:2px 5px;background:color-mix(in srgb,var(--c) 22%,transparent);border:1px solid var(--c);display:block;cursor:pointer}
+.box.local{border-style:dashed;background:transparent} .box.fetch{border-style:dotted;background:transparent}
+.box.fail{border-color:var(--bad)!important}
+.ghost{color:var(--dim);font-size:10px;border:1px dotted var(--line);border-radius:4px;padding:0 4px}
+pre{white-space:pre-wrap;word-break:break-all;margin:4px 0;background:#10141c;border:1px solid var(--line);border-radius:6px;padding:6px;font-size:11px;max-height:300px;overflow:auto}
+.toast{position:fixed;right:14px;bottom:14px;max-width:460px;background:#2a1b1b;border:1px solid var(--bad);padding:9px 12px;border-radius:8px;z-index:20;display:none}
+.toast.ok{background:#16281f;border-color:var(--ok)}
+.log{max-height:170px;overflow:auto;font-family:ui-monospace,Consolas,monospace;font-size:11px}
+.bar{height:6px;background:#2b3446;border-radius:3px;overflow:hidden;margin-top:3px}.bar>i{display:block;height:100%;background:var(--accent)}
+.legend{font-size:11px;color:var(--dim);margin:4px 0 8px}
+.scn{display:block;width:100%;text-align:left;margin-bottom:5px;padding:5px 8px}
+.scn small{display:block;color:var(--dim);font-size:10.5px;margin-top:1px}
+</style>
+</head>
+<body>
+<header>
+  <h1>BFICF · Besu control room</h1>
+  <span class="kv"><span id="dot" class="dot"></span>chain <b id="h-chain">–</b></span>
+  <span class="kv">block <b id="h-block">–</b></span>
+  <span class="kv">block time <b id="h-bt">–</b></span>
+  <span class="kv">idle <b id="h-idle">–</b></span>
+  <span class="kv">validators <b id="h-val">–</b></span>
+  <span class="kv">gas price <b>0</b></span>
+  <span style="flex:1"></span>
+  <button id="btn-reset">Reset faults &amp; bring all nodes online</button>
+</header>
+
+<main>
+  <div class="col">
+    <div class="card"><h2>Network · 7 identities <span class="dim" id="runinfo"></span></h2>
+      <div class="legend">Each identity = its own key, its own Besu RPC endpoint, its own private database, its own DIC thread. They only talk through the chain and through hash-checked blob fetches.</div>
+      <div id="nodes"></div>
+    </div>
+  </div>
+
+  <div class="col">
+    <div class="card">
+      <h2>Incident workflow
+        <span class="row"><select id="sel-incident" style="max-width:300px"></select><label style="margin:0;display:inline"><input type="checkbox" id="follow" checked> follow latest</label></span></h2>
+      <svg id="machine" viewBox="0 -20 1040 215" width="100%"></svg>
+      <div id="facts" class="row" style="margin:6px 0"></div>
+      <div id="phases" class="phases"></div>
+    </div>
+
+    <div class="card">
+      <div class="tabs" id="tabs">
+        <button data-t="timeline" class="active">Who did what</button>
+        <button data-t="artifacts">What is saved where</button>
+        <button data-t="stores">Domain databases</button>
+        <button data-t="blocks">Besu blocks</button>
+        <button data-t="files">Local files</button>
+        <button data-t="raw">On-chain JSON</button>
+      </div>
+      <div id="tab-body" class="scroll"></div>
+    </div>
+  </div>
+
+  <div class="col">
+    <div class="card"><h2>Inject an incident</h2>
+      <div class="row"><div style="flex:1"><label>Detected by</label><select id="f-domain"><option>EDGE</option><option>OEM</option><option>CLOUD</option><option>USER</option></select></div>
+        <div style="flex:1"><label>Type</label><select id="f-type"><option>CYBER</option><option>HARDWARE</option><option>SOFTWARE</option></select></div></div>
+      <label>Severity: <b id="f-sev-v">7</b></label><input type="range" id="f-sev" min="0" max="10" value="7" style="width:100%">
+      <div class="row"><div style="flex:1"><label>Incident id (optional)</label><input id="f-id" style="width:100%" placeholder="auto"></div>
+        <div style="flex:1"><label>Device (optional)</label><input id="f-device" style="width:100%" placeholder="auto"></div></div>
+      <label>Extra incident-vector fields (JSON, merged)</label><textarea id="f-vector">{}</textarea>
+      <label>Evidence items (JSON array; empty = the vector itself)</label><textarea id="f-evidence">[]</textarea>
+      <div class="row"><label style="margin:6px 0 0"><input type="checkbox" id="f-regdev" checked> register device on-chain</label>
+        <label style="margin:6px 0 0"><input type="checkbox" id="f-auto" checked> correlate automatically</label></div>
+      <div id="f-corr" class="row" style="margin-top:4px"><span class="dim">affected:</span>
+        <label><input type="checkbox" class="aff" value="OEM" checked> OEM</label><label><input type="checkbox" class="aff" value="CLOUD" checked> CLOUD</label>
+        <label><input type="checkbox" class="aff" value="EDGE" checked> EDGE</label><label><input type="checkbox" class="aff" value="USER" checked> USER</label>
+        <select id="f-conf"><option>HIGH</option><option>VERY_HIGH</option><option>MEDIUM</option><option>LOW</option></select></div>
+      <div class="row" style="margin-top:8px"><button class="primary" id="btn-inject">Inject incident</button>
+        <button id="btn-corr" title="Submit the correlation result for the selected incident">Correlate selected</button></div>
+    </div>
+
+    <div class="card"><h2>Scenarios</h2><div id="scenarios"></div>
+      <div class="row" style="margin-top:6px"><button id="btn-recover">Start recovery (selected device)</button><button id="btn-reopen">Reopen (SECAUTH)</button></div></div>
+
+    <div class="card"><h2>Governance &amp; timing <span class="dim">SECAUTH tx</span></h2>
+      <div class="legend">Besu has no time travel: windows run in real time. Shorten them to demo quickly.</div>
+      <div id="gov-now" class="mono dim"></div>
+      <div class="row"><div style="flex:1"><label>commit window s</label><input id="g-commit" type="number" style="width:100%"></div><div style="flex:1"><label>reveal window s</label><input id="g-reveal" type="number" style="width:100%"></div></div>
+      <div class="row"><div style="flex:1"><label>execution window s</label><input id="g-exec" type="number" style="width:100%"></div><div style="flex:1"><label>recovery window s</label><input id="g-rec" type="number" style="width:100%"></div></div>
+      <label>quorum (basis points, 5000 = 50%)</label><input id="g-quorum" type="number" style="width:100%">
+      <div style="margin-top:8px"><button id="btn-gov" class="primary">Apply on chain</button></div></div>
+
+    <div class="card"><h2>Simulator log</h2><div id="simlog" class="log"></div></div>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const IDS=["OEM","CLOUD","EDGE","USER","SECAUTH","CORRELATOR","RECOVERY_VERIFIER"];
+const TASKS=["vote","reveal","finalize","create_plan","execute","attest_action","attest_correlation","close","auto_propose","recovery_validate"];
+const STATES=["REGISTERED","CORRELATED","RESPONSE_PROPOSED","VOTING","APPROVED","EXECUTING","VERIFIED","CLOSED"];
+const TRANS=["affected domains attest","registrant proposes","first vote starts voting","finalize (anyone)","plan created","peers attest receipts","registrant closes"];
+const S={incident:null,tab:"timeline",storeDomain:"EDGE",storeTable:"audit_log",nodesBuilt:false,inc:null,gov:null};
+const $=(q,el=document)=>el.querySelector(q), $$=(q,el=document)=>[...el.querySelectorAll(q)];
+const col=d=>`var(--${d})`;
+const esc=s=>String(s==null?"":s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const chip=d=>d?`<span class="chip" style="background:${col(d)}">${esc(d)}</span>`:"";
+const short=(h,n=8)=>h&&h.length>n*2?h.slice(0,n+2)+"…"+h.slice(-4):h||"";
+const fmt=t=>t?new Date(t*1000).toLocaleTimeString():"";
+function toast(msg,ok){const t=$("#toast");t.textContent=msg;t.className="toast"+(ok?" ok":"");t.style.display="block";clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display="none",ok?3500:9000)}
+async function api(path,body){
+  const opt=body===undefined?{}:{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)};
+  const r=await fetch(path,opt); let data=null; try{data=await r.json()}catch(e){}
+  if(!r.ok){throw new Error((data&&data.detail)||r.statusText)}
+  return data;
+}
+async function act(label,fn){try{const r=await fn();toast(label+" ✓",true);refreshAll();return r}catch(e){toast(label+" failed: "+e.message)}}
+
+/* ---------------------------------------------------------------- header + nodes */
+function renderHeader(o){
+  const c=o.chain;
+  $("#h-chain").textContent=c.chain_id; $("#h-block").textContent=c.block;
+  $("#h-bt").textContent=c.avg_block_seconds+" s"; $("#h-idle").textContent=c.seconds_since_last_block+" s";
+  $("#h-val").textContent=c.validators?c.validators.length:"n/a";
+  $("#dot").className="dot"+(c.seconds_since_last_block>30?" bad":"");
+  $("#runinfo").textContent=o.run_dir.split(/[\\/]/).slice(-1)[0];
+}
+function buildNodes(o){
+  $("#nodes").innerHTML=o.nodes.map(n=>`
+  <div class="node" id="node-${n.name}" style="--c:${col(n.name)}">
+    <h3><span>${chip(n.name)}</span><span class="switch" data-n="${n.name}" title="online / offline"></span></h3>
+    <div class="role">${esc(n.role)}</div>
+    <div class="mono dim">${short(n.address,10)} · ${esc(n.rpc||"")}</div>
+    <div class="mono" id="nt-${n.name}"></div>
+    <div class="mono bad" id="ne-${n.name}" style="word-break:break-all"></div>
+    <details class="faults"><summary>faults &amp; knobs</summary>
+      <label>force this node's vote</label><select id="fv-${n.name}"><option value="">(policy decides)</option>${["QUARANTINE","PATCH","REVOKE","MONITOR","NO_ACTION"].map(x=>`<option>${x}</option>`).join("")}</select>
+      <label><input type="checkbox" id="ft-${n.name}"> tamper first receipt</label>
+      <label>recovery AI score <input id="fr-${n.name}" type="number" step="0.05" min="0" max="1" value="${n.faults.recovery_score}" style="width:70px"></label>
+      <label><input type="checkbox" id="fa-${n.name}" checked> autonomous (off = manual API only)</label>
+      <label>hold back task kinds</label><div>${TASKS.map(k=>`<label><input type="checkbox" class="fp-${n.name}" value="${k}"> ${k}</label>`).join("")}</div>
+      <button class="small" data-apply="${n.name}">apply</button>
+    </details>
+  </div>`).join("");
+  $$(".switch").forEach(s=>s.onclick=()=>act((s.classList.contains("on")?"stop ":"start ")+s.dataset.n,()=>api(`/api/node/${s.dataset.n}/online`,{online:!s.classList.contains("on")})));
+  $$("[data-apply]").forEach(b=>b.onclick=()=>{const n=b.dataset.apply;
+    act("faults for "+n,()=>api(`/api/node/${n}/faults`,{vote_override:$("#fv-"+n).value||null,tamper_attempts:$("#ft-"+n).checked?[1]:[],
+      recovery_score:parseFloat($("#fr-"+n).value||"0.97"),paused_kinds:$$(".fp-"+n+":checked").map(x=>x.value),auto:$("#fa-"+n).checked}))});
+  S.nodesBuilt=true;
+}
+function renderNodes(o){
+  if(!S.nodesBuilt)buildNodes(o);
+  o.nodes.forEach(n=>{
+    $("#node-"+n.name).classList.toggle("off",!n.online);
+    $(`.switch[data-n="${n.name}"]`).classList.toggle("on",n.online);
+    const t=n.tasks||{};
+    $("#nt-"+n.name).innerHTML=`tasks: <span class="ok">${t.DONE||0} done</span> · <span class="warn">${t.PENDING||0} pending</span> · <span class="${t.DEAD?"bad":"dim"}">${t.DEAD||0} dead</span> · audit ${n.audit_rows}`;
+    $("#ne-"+n.name).textContent=n.last_error?("last error: "+n.last_error.slice(0,160)):"";
+  });
+}
+function renderGov(o){
+  const g=o.governance; S.gov=g;
+  $("#gov-now").textContent=`commit ${g.commit_window_seconds}s · reveal ${g.reveal_window_seconds}s · exec ${g.execution_window_seconds}s · recovery ${g.recovery_validation_window_seconds}s · quorum ${g.quorum_bps}bps · θq ${g.quarantine_threshold_bps} θp ${g.patch_threshold_bps} θr ${g.revoke_threshold_bps} · attest ${g.required_attestations}`;
+}
+function renderLog(o){
+  $("#simlog").innerHTML=o.sim_log.slice().reverse().map(l=>`<div><span class="dim">${fmt(l.t)}</span> ${esc(l.message)}</div>`).join("");
+}
+
+/* ---------------------------------------------------------------- state machine */
+function renderMachine(inc){
+  const visited=new Set(["REGISTERED"]); const cur=inc?inc.state:null;
+  if(inc){inc.history.forEach(h=>{visited.add(h.to);visited.add(h.from)}); visited.add(cur);}
+  const W=112,G=14,X0=15,Y=24,H=40, x=i=>X0+i*(W+G);
+  let s=`<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#8e98ad"/></marker></defs>`;
+  STATES.forEach((st,i)=>{
+    s+=`<g class="st ${visited.has(st)?"visited":""} ${cur===st?"current":""}"><rect x="${x(i)}" y="${Y}" width="${W}" height="${H}" rx="8"/><text x="${x(i)+W/2}" y="${Y+H/2+4}" text-anchor="middle">${st}</text></g>`;
+    if(i<STATES.length-1){
+      s+=`<path class="arrow" d="M${x(i)+W},${Y+H/2} L${x(i+1)},${Y+H/2}"/>`;
+      s+=`<text class="lab" x="${x(i)+W/2+G/2+W/2-W/2}" y="${Y+H+14+(i%2)*12}" text-anchor="middle">${TRANS[i]}</text>`;
+    }
+  });
+  const ex=x(3)+10,ey=128,ew=W+40;
+  s+=`<g class="st esc ${visited.has("ESCALATED")?"visited":""} ${cur==="ESCALATED"?"current":""}"><rect x="${ex}" y="${ey}" width="${ew}" height="${H}" rx="8"/><text x="${ex+ew/2}" y="${ey+H/2+4}" text-anchor="middle">ESCALATED</text></g>`;
+  [2,3,4,5].forEach(i=>{s+=`<path class="arrow dash" d="M${x(i)+W/2},${Y+H} L${ex+ew/2+(i-3.5)*20},${ey}"/>`});
+  s+=`<path class="arrow dash" d="M${ex},${ey+H/2} C${x(1)},${ey+H/2} ${x(1)+W/2},${Y+H+50} ${x(1)+W/2},${Y+H}"/><text class="lab" x="${x(1)+W/2+4}" y="${ey+14}">SECAUTH reopen</text>`;
+  s+=`<text class="lab" x="${ex+ew+10}" y="${ey+16}">proposal expired · no quorum · plan deadline missed · approved but not executed</text>`;
+  s+=`<path class="arrow dash" d="M${x(3)+W/2},${Y} C${x(3)+W/2},-14 ${x(7)+W/2},-14 ${x(7)+W/2},${Y}"/><text class="lab" x="${x(5)}" y="-4">NO_ACTION vote → CLOSED</text>`;
+  $("#machine").innerHTML=s;
+}
+
+/* ---------------------------------------------------------------- phase cards */
+function countdown(label,remaining,total){
+  if(remaining==null)return "";
+  const pct=total?Math.max(0,Math.min(100,100*(1-remaining/total))):0;
+  return `<div class="dim">${label}: <b>${remaining}s</b> left</div><div class="bar"><i style="width:${pct}%"></i></div>`;
+}
+function renderPhases(inc){
+  if(!inc){$("#phases").innerHTML='<div class="dim">No incident selected. Inject one on the right, or run a scenario.</div>';$("#facts").innerHTML="";return}
+  const r=inc.registry,c=inc.correlation,p=inc.proposals[inc.proposals.length-1],dev=inc.device;
+  $("#facts").innerHTML=`<span class="tag">${esc(inc.id)}</span><span class="tag">${r.type} · severity ${r.severity}</span>${chip(r.registered_by)}<span class="tag">hash ${short(inc.id_hash)}</span>`+
+    (dev?`<span class="tag">device ${dev.state} · owner ${dev.owning_domain}</span>`:"");
+  const ph=[];
+  const st=STATES.indexOf(inc.state), isEsc=inc.state==="ESCALATED";
+  const cls=(i)=>isEsc?"pending":(st>i?"done":st===i?"active":"pending");
+  ph.push(`<div class="phase ${cls(0)}"><h4><span>1 · Register</span>${chip(r.registered_by)}</h4>
+    vector commitment <span class="mono">${short(r.vector_commitment)}</span><br>${inc.evidence.length} evidence commitment(s): ${inc.evidence.map(e=>`<span class="tag mono">${short(e.hash,5)}</span>`).join("")}
+    <div class="dim">The raw vector and evidence stay in ${esc(r.registered_by)}'s database.</div></div>`);
+  const pe=c.pending, rc=c.recorded;
+  ph.push(`<div class="phase ${cls(1)}"><h4><span>2 · Correlate</span>${chip("CORRELATOR")}</h4>
+    ${rc?`recorded · confidence ${rc.confidence}<br>affected: ${rc.affected.map(chip).join(" ")}`:(pe.active?`pending (round ${pe.round}) · ${pe.attestations}/${pe.required} attestations<br>affected: ${pe.affected.map(chip).join(" ")}`:'<span class="dim">waiting for the CORRELATOR</span>')}
+    <div>attested by: ${c.attested_by.map(chip).join(" ")||'<span class="dim">–</span>'}</div></div>`);
+  if(p){
+    ph.push(`<div class="phase ${cls(2)}"><h4><span>3 · Propose</span>${chip(p.proposer)}</h4>
+      proposal #${p.proposal_id} · ${p.status}<br>${p.actions.map(a=>`<span class="tag">${a}</span>`).join("")}
+      <div class="dim">electorate = affected domains: ${p.eligible_voters.map(chip).join(" ")}</div></div>`);
+    const v=p.voting, d=p.decision;
+    ph.push(`<div class="phase ${cls(3)}"><h4><span>4 · Vote (commit → reveal)</span><span class="dim">${d.finalized?"decided":(v.started?"voting":"not started")}</span></h4>
+      <table>${p.votes.map(x=>`<tr><td>${chip(x.domain)}</td><td>${x.committed?'<span class="ok">committed</span>':'<span class="dim">–</span>'}</td><td>${x.revealed?'<span class="ok">revealed</span>':'<span class="dim">–</span>'}</td><td>${esc(x.local_choice||"")}</td></tr>`).join("")}</table>
+      ${v.started&&!v.finalized?countdown("commit window",v.commit_remaining,S.gov?S.gov.commit_window_seconds:null)+countdown("reveal window ends",v.reveal_remaining,S.gov?S.gov.commit_window_seconds+S.gov.reveal_window_seconds:null):""}
+      ${v.started?`<div class="mono dim">tally ${Object.entries(v.vote_counts).map(([k,n])=>k+":"+n).join(" ")}</div>`:""}
+      ${d.finalized?`<div>decision: <b class="${d.outcome==="NO_QUORUM"?"bad":"ok"}">${d.outcome}</b> · ${d.valid_votes}/${d.eligible_voters} revealed · quorum ${d.quorum_reached?"yes":"no"}</div>`:""}</div>`);
+    const ex=p.execution;
+    ph.push(`<div class="phase ${cls(5)}"><h4><span>5 · Execute &amp; verify</span><span class="dim">${ex?`${ex.verified}/${ex.total} verified`:"no plan yet"}</span></h4>
+      ${ex?`<table>${ex.actions.map(a=>`<tr><td>#${a.action_id}</td><td>${a.action}</td><td>${chip(a.responsible)}</td><td class="${a.status==="VERIFIED"?"ok":a.status==="FAILED"?"bad":"warn"}">${a.status}</td><td class="mono dim">✓${a.approvals} ✗${a.rejections}</td></tr>`).join("")}</table>
+      ${ex.escalated?'<div class="bad">plan deadline missed → escalated</div>':(ex.complete?"":countdown("plan deadline",Math.max(0,ex.deadline-ex.now),S.gov?S.gov.execution_window_seconds:null))}`:'<span class="dim">created by the proposer after the decision (peers after a grace period)</span>'}</div>`);
+  } else {
+    ph.push(`<div class="phase pending"><h4><span>3 · Propose</span></h4><span class="dim">after CORRELATED the registering domain proposes (needs <span class="mono">device_id</span> in the vector)</span></div>`);
+  }
+  ph.push(`<div class="phase ${inc.state==="CLOSED"?"done":st===6?"active":"pending"}"><h4><span>6 · Close</span>${chip(r.registered_by)}</h4>
+    ${inc.state==="CLOSED"?`closure record <span class="mono">${short(r.closure_hash)}</span>`:'<span class="dim">after VERIFIED the registering domain closes with a closure record</span>'}</div>`);
+  ph.push(`<div class="phase ${dev&&dev.state==="ACTIVE"&&inc.recovery.length?"done":inc.recovery.length?"active":"pending"}"><h4><span>7 · Device &amp; recovery</span></h4>
+    ${dev?`device <b>${dev.state}</b> (owner ${dev.owning_domain})`:'<span class="dim">device not registered on-chain</span>'}
+    ${inc.recovery.map(x=>`<div>request #${x.request_id}: <b class="${x.status==="COMPLETED"?"ok":x.status==="REJECTED"?"bad":"warn"}">${x.status}</b> · ✓${x.approvals} ✗${x.rejections}${x.status==="COMPLETED"?" · successful "+x.successful:""}</div>`).join("")}</div>`);
+  $("#phases").innerHTML=ph.join("");
+}
+
+/* ---------------------------------------------------------------- tabs */
+function jsonShort(o){const s=JSON.stringify(o);return s.length>120?s.slice(0,117)+"…":s}
+function renderTimeline(items){
+  if(!items.length)return '<div class="dim">Nothing yet.</div>';
+  const t0=items[0].t;
+  let h=`<div class="legend"><span class="box" style="--c:var(--accent);display:inline-block">solid = Besu transaction</span> <span class="box local" style="--c:var(--accent);display:inline-block">dashed = local decision/action inside a DIC</span> <span class="box fetch" style="--c:var(--accent);display:inline-block">dotted = data fetched from another DIC (hash-verified)</span> — click a box for details</div>`;
+  h+=`<table class="tl"><thead><tr><th>time</th>${IDS.map(d=>`<th style="color:${col(d)}">${d.replace("_","<br>")}</th>`).join("")}</tr></thead><tbody>`;
+  items.forEach((it,i)=>{
+    let cells="";
+    IDS.forEach(d=>{
+      let c="";
+      if(d===it.actor){
+        if(it.kind==="tx"){
+          c=`<span class="box ${it.status!=="SUCCESS"?"fail":""}" style="--c:${col(d)}" data-i="${i}"><b>${esc(it.title.split(".")[1])}</b><div class="ev">blk ${it.block||"?"} · gas ${it.gas||"?"}${it.latency!=null?" · "+it.latency+"s":""}</div>${(it.events||[]).map(e=>`<span class="tag">${esc(e.name)}</span>`).join("")}</span>`;
+        } else if(it.kind==="fetch"){
+          c=`<span class="box fetch" style="--c:${col(d)}" data-i="${i}">⇐ ${esc(it.detail.kind)}<div class="ev">from ${esc(it.detail.from_domain)} · ${short(it.detail.hash,5)}</div></span>`;
+        } else {
+          const dt=it.detail||{};const extra=dt.choice||dt.outcome||(dt.valid!==undefined?(dt.valid?"valid":"INVALID"):"")||dt.reason||"";
+          c=`<span class="box local ${it.level==="WARN"||it.level==="ERROR"?"fail":""}" style="--c:${col(d)}" data-i="${i}">${esc(it.title)}<div class="ev">${esc(String(extra).slice(0,40))}</div></span>`;
+        }
+      } else if(it.kind==="fetch"&&d===it.detail.from_domain){c=`<span class="ghost">⇒ served ${esc(it.detail.kind)}</span>`}
+      cells+=`<td>${c}</td>`;
+    });
+    h+=`<tr><td class="t">+${Math.max(0,Math.round(it.t-t0))}s<br>${fmt(it.t)}</td>${cells}</tr><tr class="detail" id="d-${i}" style="display:none"><td colspan="8"><pre>${esc(JSON.stringify(it,null,1))}</pre></td></tr>`;
+  });
+  return h+"</tbody></table>";
+}
+function renderArtifacts(rows){
+  if(!rows.length)return '<div class="dim">Select an incident.</div>';
+  let h=`<div class="legend"><b>On-chain (Besu)</b> keeps only hashes, states, vote commitments and who-did-what. <b>Off-chain</b>, the data behind every hash lives in the private databases of the domains listed under "held by" (greyed = does not have it). Peers fetch shareable data from the owner and accept it only if its hash equals the on-chain commitment.</div>
+  <table><thead><tr><th>stage</th><th>artifact</th><th>on-chain commitment</th><th>held by (off-chain)</th><th>visibility</th></tr></thead><tbody>`;
+  let last="";
+  rows.forEach(r=>{
+    h+=`<tr><td class="dim">${r.stage===last?"":esc(r.stage)}</td><td><b>${esc(r.name)}</b><div class="dim">${esc(r.note||"")}</div></td>
+      <td><div class="mono">${esc(r.onchain)}</div><div class="mono ok">${short(r.hash,10)}</div></td>
+      <td>${IDS.map(d=>{const x=r.holders.find(y=>y.domain===d);return x?`<span class="chip" style="background:${col(d)}" title="${esc(x.kind)}">${d.replace("_VERIFIER","")}</span>`:`<span class="chip" style="background:#2b3446;color:#667">${d.replace("_VERIFIER","")}</span>`}).join(" ")}<div class="dim">${esc((r.holders[0]||{}).kind||"nobody holds it")}</div></td>
+      <td class="dim">${esc(r.visibility)}</td></tr>`; last=r.stage;
+  });
+  return h+"</tbody></table>";
+}
+function table(rows){
+  if(!rows.length)return '<div class="dim">empty</div>';
+  const cols=Object.keys(rows[0]);
+  return `<table><thead><tr>${cols.map(c=>`<th>${esc(c)}</th>`).join("")}</tr></thead><tbody>${rows.map(r=>`<tr>${cols.map(c=>{const v=r[c];const t=typeof v==="object"&&v!==null?jsonShort(v):String(v==null?"":v);return `<td class="mono">${esc(t.length>140?t.slice(0,137)+"…":t)}</td>`}).join("")}</tr>`).join("")}</tbody></table>`;
+}
+function renderStores(data){
+  const tabs=IDS.map(d=>`<button class="small ${d===S.storeDomain?"primary":""}" data-sd="${d}">${d}</button>`).join(" ");
+  const counts=Object.entries(data.counts).map(([t,n])=>`<button class="small ${t===S.storeTable?"primary":""}" data-st="${t}">${t} <b>${n}</b></button>`).join(" ");
+  return `<div class="legend">Each domain's PRIVATE database (nobody else can read it). File: <span class="mono">${esc(data.file)}</span></div><div class="row">${tabs}</div><div class="row" style="margin:6px 0">${counts}</div>${table(data.rows)}`;
+}
+function renderBlocks(bs){
+  return `<div class="legend">Latest blocks produced by the QBFT validators; each transaction shows which domain sent it and which contract function it called. Fees are zero.</div>`+
+  bs.map(b=>`<div class="phase" style="margin-bottom:6px"><b>#${b.number}</b> <span class="dim">${fmt(b.time)} · ${b.tx_count} tx · proposer ${b.proposer?esc(b.proposer):"?"}</span>${b.txs.map(t=>`<div>${chip(t.from)} <span class="mono">${esc(t.call)}</span> <span class="dim mono">${short(t.hash,6)}</span></div>`).join("")}</div>`).join("");
+}
+function renderFiles(fs){
+  return `<div class="legend">Everything this simulator run keeps on disk lives in one folder. Besu itself holds the chain.</div>`+table(fs.map(f=>({file:f.file,bytes:f.bytes,"what it is":f.what})));
+}
+async function refreshTab(){
+  const body=$("#tab-body");const inc=S.incident;
+  try{
+    if(S.tab==="timeline"){const items=await api("/api/timeline"+(inc?"?incident="+encodeURIComponent(inc):""));
+      const open=$$(".detail",body).filter(x=>x.style.display!=="none").map(x=>x.id);const sy=body.scrollTop;
+      body.innerHTML=renderTimeline(items);body.scrollTop=sy;S.items=items;
+      open.forEach(id=>{const e=document.getElementById(id);if(e)e.style.display=""});
+      $$(".box[data-i]",body).forEach(b=>b.onclick=()=>{const e=document.getElementById("d-"+b.dataset.i);e.style.display=e.style.display==="none"?"":"none"});}
+    else if(S.tab==="artifacts"){body.innerHTML=inc?renderArtifacts(await api("/api/artifacts/"+encodeURIComponent(inc))):renderArtifacts([])}
+    else if(S.tab==="stores"){body.innerHTML=renderStores(await api(`/api/store/${S.storeDomain}?table=${S.storeTable}`));
+      $$("[data-sd]",body).forEach(b=>b.onclick=()=>{S.storeDomain=b.dataset.sd;refreshTab()});$$("[data-st]",body).forEach(b=>b.onclick=()=>{S.storeTable=b.dataset.st;refreshTab()})}
+    else if(S.tab==="blocks"){body.innerHTML=renderBlocks(await api("/api/blocks?n=12"))}
+    else if(S.tab==="files"){body.innerHTML=renderFiles(await api("/api/files"))}
+    else if(S.tab==="raw"){body.innerHTML="<pre>"+esc(JSON.stringify(S.inc,null,2))+"</pre>"}
+  }catch(e){body.innerHTML='<div class="bad">'+esc(e.message)+'</div>'}
+}
+
+/* ---------------------------------------------------------------- refresh loops */
+async function refreshOverview(){try{const o=await api("/api/overview");renderHeader(o);renderNodes(o);renderGov(o);renderLog(o);}catch(e){$("#dot").className="dot bad"}}
+async function refreshIncidents(){
+  try{
+    const list=await api("/api/incidents"); const sel=$("#sel-incident"); const keep=S.incident;
+    sel.innerHTML=list.map(i=>`<option value="${esc(i.id)}">${esc(i.id)} · ${i.type}/${i.severity} · ${i.state}</option>`).join("");
+    if($("#follow").checked&&list.length)S.incident=list[0].id; else if(keep)S.incident=keep; else if(list.length)S.incident=list[0].id;
+    if(S.incident)sel.value=S.incident;
+  }catch(e){}
+}
+async function refreshIncident(){
+  if(!S.incident){renderMachine(null);renderPhases(null);return}
+  try{S.inc=await api("/api/incident/"+encodeURIComponent(S.incident));renderMachine(S.inc);renderPhases(S.inc)}catch(e){renderMachine(null);renderPhases(null)}
+}
+let busy=false;
+async function refreshAll(){if(busy)return;busy=true;try{await refreshIncidents();await refreshIncident();await refreshTab();await refreshOverview()}finally{busy=false}}
+
+/* ---------------------------------------------------------------- wiring */
+$("#tabs").onclick=e=>{const b=e.target.closest("button");if(!b)return;$$("#tabs button").forEach(x=>x.classList.remove("active"));b.classList.add("active");S.tab=b.dataset.t;refreshTab()};
+$("#sel-incident").onchange=e=>{S.incident=e.target.value;$("#follow").checked=false;refreshAll()};
+$("#f-sev").oninput=e=>$("#f-sev-v").textContent=e.target.value;
+$("#f-auto").onchange=e=>$("#f-corr").style.display=e.target.checked?"":"none";
+$("#btn-reset").onclick=()=>act("reset",()=>api("/api/reset",{}));
+$("#btn-inject").onclick=()=>{
+  let vector,evidence;try{vector=JSON.parse($("#f-vector").value||"{}");evidence=JSON.parse($("#f-evidence").value||"[]")}catch(e){return toast("vector/evidence must be valid JSON")}
+  act("inject incident",async()=>{const r=await api("/api/incident",{domain:$("#f-domain").value,incident_type:$("#f-type").value,severity:+$("#f-sev").value,
+    incident_id:$("#f-id").value||null,device:$("#f-device").value||null,vector,evidence,register_device:$("#f-regdev").checked,auto_correlate:$("#f-auto").checked,
+    affected:$$(".aff:checked").map(x=>x.value),confidence:$("#f-conf").value});$("#follow").checked=true;return r})};
+$("#btn-corr").onclick=()=>{if(!S.incident)return toast("select an incident");act("correlate",()=>api("/api/correlation",{incident_id:S.incident,affected:$$(".aff:checked").map(x=>x.value),confidence:$("#f-conf").value}))};
+$("#btn-recover").onclick=()=>{const d=S.inc&&S.inc.device;if(!d)return toast("the selected incident has no on-chain device");act("recovery",()=>api("/api/recovery",{domain:d.owning_domain,device:d.device_id}))};
+$("#btn-reopen").onclick=()=>{if(!S.incident)return toast("select an incident");act("reopen",()=>api("/api/admin/reopen",{incident_id:S.incident}))};
+$("#btn-gov").onclick=()=>{const n=id=>{const v=$(id).value;return v?+v:null};
+  act("governance",()=>api("/api/governance",{commit:n("#g-commit"),reveal:n("#g-reveal"),execution_window:n("#g-exec"),recovery_window:n("#g-rec"),quorum_bps:n("#g-quorum")}))};
+(async()=>{
+  try{const sc=await api("/api/scenarios");$("#scenarios").innerHTML=sc.map(s=>`<button class="scn" data-s="${s.name}"><b>${esc(s.title)}</b><small>${esc(s.description)}</small></button>`).join("");
+    $$(".scn").forEach(b=>b.onclick=()=>act("scenario "+b.dataset.s,async()=>{const r=await api("/api/scenario/"+b.dataset.s,{domain:$("#f-domain").value});$("#follow").checked=true;return r}))}catch(e){}
+  await refreshOverview(); refreshAll(); setInterval(refreshOverview,2000); setInterval(refreshAll,3000);
+})();
+</script>
+</body>
+</html>

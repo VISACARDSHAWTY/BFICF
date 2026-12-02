@@ -1,0 +1,1 @@
+{ "name": "bficf-ui-tests", "private": true, "scripts": { "test": "node ui.test.js" }, "dependencies": { "jsdom": "^24.0.0" } }
