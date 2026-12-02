@@ -103,10 +103,27 @@ class DomainController:
         local = self.store.get_blob(hash_hex)
         if local:
             return local
-        for domain in (candidates if candidates else self._peers()):
+        domains = list(dict.fromkeys([
+            *(candidates or []),
+            *self._peers(),
+        ]))
+
+        for domain in domains:
             if not domain or domain == self.domain:
                 continue
+            self.store.log(
+                "BLOB_FETCH_DEBUG",
+                requested_domain=domain,
+                own_domain=self.domain,
+                requested_hash=h(hash_hex),
+            )
             blob = self.transport.fetch(domain, h(hash_hex))
+            self.store.log(
+                "BLOB_FETCH_RESULT",
+                requested_domain=domain,
+                found=bool(blob),
+                kind=blob.get("kind") if blob else None,
+            )
             if blob and h(commitment_bytes(blob["payload"])) == h(hash_hex):
                 self.store.put_blob(hash_hex, blob["kind"], blob["payload"])
                 self.store.log("PEER_FETCH", from_domain=domain, kind=blob["kind"], hash=h(hash_hex))
@@ -171,13 +188,42 @@ class DomainController:
 
     def _h_correlation_submitted(self, p):
         a = p["args"]
+
+        self.store.log(
+            "CORR_HANDLER_ENTERED",
+            incident_id_hash_value=h(a["incidentId"]),
+            auto=self.auto,
+            federation=self.is_federation,
+        )
+
         if not (self.auto and self.is_federation):
+            self.store.log("CORR_HANDLER_SKIPPED", reason="auto/federation false")
             return
-        affected = self._c("CorrelationDecision").functions.getPendingAffectedDomains(bytes.fromhex(h(a["incidentId"])[2:])).call()
-        if self.me in affected:
-            self._enqueue(f"attest_corr:{h(a['incidentId'])}:{a['round']}", "attest_correlation",
-                          incident=h(a["incidentId"]), round=a["round"], result_hash=h(a["resultHash"]),
-                          submitted_by=a["submittedBy"])
+
+        ih = h(a["incidentId"])
+        affected = self._c("CorrelationDecision").functions.getPendingAffectedDomains(
+            bytes.fromhex(ih[2:])
+        ).call()
+
+        self.store.log(
+            "CORR_HANDLER_AFFECTED",
+            incident_id_hash_value=ih,
+            me=self.me,
+            affected=list(affected),
+        )
+
+        if any(str(addr).lower() == self.me.lower() for addr in affected):
+            self._enqueue(
+                f"attest_corr:{ih}:{a['round']}",
+                "attest_correlation",
+                incident=ih,
+                round=a["round"],
+                result_hash=h(a["resultHash"]),
+                submitted_by=a["submittedBy"],
+            )
+            self.store.log("CORR_HANDLER_ENQUEUED", incident_id_hash_value=ih)
+        else:
+            self.store.log("CORR_HANDLER_NOT_AFFECTED", incident_id_hash_value=ih)
 
     def _eligible(self, pid):
         return self._c("ResponseProposal").functions.isEligibleVoter(pid, self.me).call()
@@ -276,10 +322,18 @@ class DomainController:
     def run_due_tasks(self, limit=50):
         now, ran = self._now(), 0
         for task in self.store.due_tasks(now, limit):
+            self.store.log(
+                "TASK_DISPATCH_DEBUG",
+                task_key=task["task_key"],
+                kind=task["kind"],
+                run_at=task.get("run_at"),
+                payload=task.get("payload"),
+            )
             key = task["task_key"]
             if task["kind"] in self.paused_kinds:
                 continue                                 
             try:
+                self.store.log("TASK_CALL_DEBUG", task_key=key, kind=task["kind"])
                 getattr(self, f"_t_{task['kind']}")(task["payload"], now)
                 self.store.finish_task(key, "DONE")
             except Reschedule as wait:
@@ -502,25 +556,64 @@ class DomainController:
 
     def _t_attest_correlation(self, p, now):
         ih = p["incident"]
-        pending = self._c("CorrelationDecision").functions.pending(bytes.fromhex(ih[2:])).call()
-        if not pending[8] or pending[5] != p["round"] or h(pending[0]) != h(p["result_hash"]):
+        pending = self._c("CorrelationDecision").functions.pending(
+            bytes.fromhex(ih[2:])
+        ).call()
+
+        if not pending[8]:
+            self.store.log("CORR_DEBUG", incident_id_hash_value=ih,
+                        reason="pending inactive")
             return
-        if self.me not in self._c("CorrelationDecision").functions.getPendingAffectedDomains(bytes.fromhex(ih[2:])).call():
+
+        if pending[5] != p["round"]:
+            self.store.log("CORR_DEBUG", incident_id_hash_value=ih,
+                        reason="round mismatch",
+                        pending_round=pending[5], task_round=p["round"])
             return
+
+        if h(pending[0]) != h(p["result_hash"]):
+            self.store.log("CORR_DEBUG", incident_id_hash_value=ih,
+                        reason="result hash mismatch",
+                        pending_hash=h(pending[0]),
+                        task_hash=h(p["result_hash"]))
+            return
+
+        affected = self._c("CorrelationDecision").functions.getPendingAffectedDomains(
+            bytes.fromhex(ih[2:])
+        ).call()
+
+        if not any(str(addr).lower() == self.me.lower() for addr in affected):
+            self.store.log("CORR_DEBUG", incident_id_hash_value=ih,
+                        reason="domain not affected",
+                        me=self.me, affected=list(affected))
+            return
+
         submitter = self.domain_name_for_address(p["submitted_by"])
         blob = self._fetch_blob(p["result_hash"], [submitter] if submitter else None)
-        if blob is None:
-            raise Reschedule(config.PAYLOAD_RETRY_SECONDS, "correlation result not available yet")
-        if self.correlation_verifier:
-            ok, reason = self.correlation_verifier(ih, blob["payload"], pending[2])
-        else:
-            ok, reason = (self.store.get_observed_incident(ih) is not None), "incident known on chain; payload matches its commitment"
-        if not ok:
-            self.store.log("CORRELATION_REJECTED", "WARN", incident_id_hash_value=ih, reason=reason)
-            return
-        correlations.attest_correlation(self.client, ih, p["result_hash"])
-        self.store.log("CORRELATION_ATTESTED", incident_id_hash_value=ih, round=p["round"])
 
+        if blob is None:
+            raise Reschedule(
+                config.PAYLOAD_RETRY_SECONDS,
+                "correlation result not available yet"
+            )
+
+        if self.correlation_verifier:
+            ok, reason = self.correlation_verifier(
+                ih, blob["payload"], pending[2]
+            )
+        else:
+            ok = self.store.get_observed_incident(ih) is not None
+            reason = "incident known on chain; payload matches its commitment"
+
+        if not ok:
+            self.store.log("CORRELATION_REJECTED", "WARN",
+                        incident_id_hash_value=ih, reason=reason)
+            return
+
+        correlations.attest_correlation(self.client, ih, p["result_hash"])
+        self.store.log("CORRELATION_ATTESTED",
+                    incident_id_hash_value=ih, round=p["round"])
+    
     def _t_close(self, p, now):
         ih = p["incident"]
         row = self.store.get_incident_by_hash(ih)
@@ -534,9 +627,16 @@ class DomainController:
                   "proposal_id": pid, "decision": proposals[-1]["decision"] if proposals else None,
                   "actions": [{"action_id": a["action_id"], "action": a["action"], "status": a["status"],
                                "receipt_hash": a["receipt_hash"]} for a in progress.get("actions", [])]}
+        closure_hash = commitment_bytes(record).hex()
+        self.store.put_blob(closure_hash, "CLOSURE", record)
+
         result = incidents.close_incident(self.client, row["incident_id"], record)
-        self.store.put_blob(result["closure_hash"], "CLOSURE", record)
-        self.store.log("INCIDENT_CLOSED", incident_id_hash_value=ih, closure_hash=result["closure_hash"])
+
+        if result["closure_hash"].lower().removeprefix("0x") != closure_hash.lower():
+            raise RuntimeError("Closure record hash mismatch")
+
+        self.store.log("INCIDENT_CLOSED", incident_id_hash_value=ih,
+                       closure_hash=result["closure_hash"])
 
     def _t_escalate_stalled(self, p, now):
         pid = p["proposal_id"]

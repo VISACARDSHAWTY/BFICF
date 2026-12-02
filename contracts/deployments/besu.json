@@ -9,8 +9,8 @@
     "cloud": "0x97d7342dD13346627D3b40190De958cbA0c9F600",
     "edge": "0x98a520A0BABD605FF5c7bd769e19954d0A5d74d5",
     "user": "0xd1cd718a27630cc30ceba42eb1AbE17F30eD59d5",
-    "correlator": "0xc2d1EfA9C9c56D42d5effd5D809d03c6Fb84690E",
-    "recoveryVerifier": "0xc2d1EfA9C9c56D42d5effd5D809d03c6Fb84690E"
+    "correlator": "0x3664F95daF5Dc4327212Ba05A775FFAaE5a214eA",
+    "recoveryVerifier": "0x8293D6Adbc6e3344b32d824D04a45edFBEC3aF07"
   },
   "contracts": {
     "DomainRegistry": "0x0820cB76bad4f650d6938b31d0408c55276c6038",

@@ -71,7 +71,8 @@ class BlockchainClient:
 
             abi = artifact if isinstance(artifact, list) else artifact["abi"]
             checksum_address = Web3.to_checksum_address(address)
-
+            if checksum_address is None:
+                raise ValueError(f"Missing contract address for: {name}")
             code = self.w3.eth.get_code(checksum_address)
             if len(code) == 0:
                 raise RuntimeError(f"No contract deployed at {name}: {address}")

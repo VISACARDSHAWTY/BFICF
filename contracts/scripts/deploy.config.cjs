@@ -11,8 +11,8 @@ module.exports = {
     cloud: { keyEnv: "CLOUD_KEY", localIndex: 2 },
     edge: { keyEnv: "EDGE_KEY", localIndex: 3 },
     user: { keyEnv: "USER_KEY", localIndex: 4 },
-    correlator: { keyEnv: "SECAUTH_KEY", localIndex: 0 },
-    recoveryVerifier: { keyEnv: "SECAUTH_KEY", localIndex: 0 }
+    correlator: { keyEnv: "CORRELATOR_KEY", localIndex: 0 },
+    recoveryVerifier: { keyEnv: "RECOVERY_VERIFIER_KEY", localIndex: 0 }
   },
 
   domains: [

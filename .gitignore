@@ -23,3 +23,5 @@ domains/*/keys/
 .venv/
 __pycache__/
 data/
+.pytest_cache
+.pytest-phase7-debug
